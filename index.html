@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SATURN | GRAVITY FIELD v12.5</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; color: #fff; font-family: 'Segoe UI', Roboto, Helvetica, sans-serif; text-transform: uppercase; letter-spacing: 1px; }
+        
+        #v { position: absolute; width: 160px; height: 120px; bottom: 20px; right: 20px; transform: scaleX(-1); border-radius: 8px; opacity: 0.3; border: 1px solid rgba(255,255,255,0.2); background: #000; transition: opacity 0.3s; z-index: 10; }
+        #v:hover { opacity: 0.7; }
+
+        #ui { position: absolute; top: 20px; left: 20px; background: rgba(255,255,255,0.05); padding: 20px; border-radius: 12px; backdrop-filter: blur(15px); border: 1px solid rgba(255,255,255,0.1); display: flex; flex-direction: column; gap: 15px; z-index: 20; width: 220px; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
+        
+        .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: rgba(255,255,255,0.7); }
+        
+        .color-wrapper { display: flex; align-items: center; gap: 8px; }
+        input[type="color"] { -webkit-appearance: none; border: none; width: 24px; height: 24px; border-radius: 50%; cursor: pointer; background: transparent; padding: 0; }
+        input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+        input[type="color"]::-webkit-color-swatch { border: 2px solid rgba(255,255,255,0.5); border-radius: 50%; box-shadow: inset 0 0 5px rgba(0,0,0,0.5); }
+
+        button { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 8px 15px; border-radius: 6px; cursor: pointer; font-size: 10px; text-transform: uppercase; letter-spacing: 2px; transition: all 0.2s; width: 100%; }
+        button:hover { background: rgba(255,255,255,0.2); border-color: rgba(255,255,255,0.5); }
+        
+        #st { font-size: 9px; text-align: center; margin-top: 5px; }
+
+        #guide { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; display: flex; justify-content: center; align-items: center; cursor: pointer; z-index: 100; font-weight: 100; letter-spacing: 15px; font-size: 14px; color: rgba(255,255,255,0.8); }
+        #guide:hover { color: #fff; background: #050505; }
+    </style>
+</head>
+<body>
+    <div id="guide" onclick="initSystem()">[ 点击初始化多层星环系统 ]</div>
+    
+    <div id="ui">
+        <div style="font-size: 14px; font-weight: 200; letter-spacing: 4px; margin-bottom: 5px; text-align: center;">STARDUST v12.5</div>
+        <div class="row">
+            <label>星球体颜色</label>
+            <div class="color-wrapper">
+                <input type="color" id="coreC" value="#3366cc">
+            </div>
+        </div>
+        <div class="row">
+            <label>复合光环颜色</label>
+            <div class="color-wrapper">
+                <input type="color" id="ringC" value="#ddbb99">
+            </div>
+        </div>
+        <div style="border-top: 1px solid rgba(255,255,255,0.1); margin: 5px 0;"></div>
+        <button onclick="toggleFullScreen()">全屏模式</button>
+        <div id="st" style="color: rgba(255,255,255,0.4);">等待追踪...</div>
+    </div>
+    
+    <video id="v" autoplay muted playsinline></video>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script type="importmap"> { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } } </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        let scene, camera, renderer, saturn, ring;
+        let handDist = 0.35, handX = 0, handY = 0; 
+        let cExplode = 1, rExplode = 1, cVel = 0, rVel = 0; 
+        const PARTICLE_COUNT = 30000; // 星球体保持不变
+        const RING_COUNT = 80000;     // 光环粒子大幅扩容，支撑多层结构
+        
+        const tension = 0.25;  
+        const friction = 0.82; 
+
+        function initScene() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 10, 50); // 视角稍稍拉远，以容纳更大的光环
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+            document.body.appendChild(renderer.domElement);
+        }
+
+        function createSaturn() {
+            // A. 土星核心
+            const cGeo = new THREE.BufferGeometry();
+            const cPos = new Float32Array(PARTICLE_COUNT * 3);
+            const cOrg = new Float32Array(PARTICLE_COUNT * 3);
+            const cColors = new Float32Array(PARTICLE_COUNT * 3);
+            
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const i3 = i * 3;
+                const r = 9 * Math.cbrt(Math.random()); 
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                cPos[i3] = cOrg[i3] = r * Math.sin(phi) * Math.cos(theta);
+                cPos[i3+1] = cOrg[i3+1] = r * Math.sin(phi) * Math.sin(theta);
+                cPos[i3+2] = cOrg[i3+2] = r * Math.cos(phi);
+            }
+            cGeo.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
+            cGeo.setAttribute('color', new THREE.BufferAttribute(cColors, 3));
+            cGeo.userData.origin = cOrg; 
+            
+            const cMat = new THREE.PointsMaterial({ size: 0.15, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 });
+            saturn = new THREE.Points(cGeo, cMat);
+            
+            // B. 复合土星光环 (带环缝设计)
+            const rGeo = new THREE.BufferGeometry();
+            const rPos = new Float32Array(RING_COUNT * 3);
+            const rOrg = new Float32Array(RING_COUNT * 3);
+            const rColors = new Float32Array(RING_COUNT * 3);
+            
+            for (let i = 0; i < RING_COUNT; i++) {
+                const i3 = i * 3;
+                let r;
+                const rand = Math.random();
+                
+                // 划分三层环带，物理断层造就“卡西尼环缝”
+                if (rand < 0.55) {
+                    // 内环 (B环) - 距离 12 到 18，最密集
+                    r = 12 + Math.random() * 6;
+                } else if (rand < 0.85) {
+                    // 外环 (A环) - 距离 19.5 到 25，跨过 1.5 的黑暗环缝
+                    r = 19.5 + Math.random() * 5.5;
+                } else {
+                    // 极外侧稀疏环 (F环) - 距离 26 到 29
+                    r = 26 + Math.random() * 3;
+                }
+
+                const theta = Math.random() * Math.PI * 2;
+                rPos[i3] = rOrg[i3] = r * Math.cos(theta);
+                // 压缩 Y 轴厚度，边缘更锐利
+                rPos[i3+1] = rOrg[i3+1] = (Math.random() - 0.5) * 0.12; 
+                rPos[i3+2] = rOrg[i3+2] = r * Math.sin(theta);
+            }
+            rGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+            rGeo.setAttribute('color', new THREE.BufferAttribute(rColors, 3));
+            rGeo.userData.origin = rOrg;
+            
+            const rMat = new THREE.PointsMaterial({ size: 0.12, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.85 });
+            ring = new THREE.Points(rGeo, rMat);
+            
+            scene.add(saturn);
+            scene.add(ring);
+            
+            saturn.rotation.x = Math.PI / 7;
+            ring.rotation.x = Math.PI / 7;
+        }
+
+        function updateParticleColors() {
+            const coreColor = new THREE.Color(document.getElementById('coreC').value);
+            const ringColor = new THREE.Color(document.getElementById('ringC').value);
+            
+            const cCols = saturn.geometry.attributes.color.array;
+            const rCols = ring.geometry.attributes.color.array;
+            const rOrg = ring.geometry.userData.origin;
+            
+            for (let i = 0; i < PARTICLE_COUNT * 3; i+=3) {
+                const br = 0.9 + Math.random() * 0.1;
+                cCols[i] = coreColor.r * br; cCols[i+1] = coreColor.g * br; cCols[i+2] = coreColor.b * br;
+            }
+            
+            for (let i = 0; i < RING_COUNT * 3; i+=3) {
+                // 计算该粒子离中心的原始距离
+                const dist = Math.sqrt(rOrg[i]*rOrg[i] + rOrg[i+2]*rOrg[i+2]);
+                let shade = 0.8 + Math.random() * 0.2;
+                
+                // 外环颜色稍微调暗，增加立体层次感
+                if (dist > 19) shade *= 0.8;
+                // 最外侧稀疏环进一步变暗
+                if (dist > 25) shade *= 0.6;
+
+                rCols[i] = ringColor.r * shade; 
+                rCols[i+1] = ringColor.g * shade; 
+                rCols[i+2] = ringColor.b * shade;
+            }
+            
+            saturn.geometry.attributes.color.needsUpdate = true;
+            ring.geometry.attributes.color.needsUpdate = true;
+        }
+
+        window.initSystem = async () => {
+            document.getElementById('guide').style.display = 'none';
+            initScene();
+            createSaturn();
+            updateParticleColors();
+
+            document.getElementById('coreC').addEventListener('input', updateParticleColors);
+            document.getElementById('ringC').addEventListener('input', updateParticleColors);
+
+            const hands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+            
+            hands.onResults(results => {
+                const stEl = document.getElementById('st');
+                if (results.multiHandLandmarks && results.multiHandLandmarks[0]) {
+                    const lm = results.multiHandLandmarks[0];
+                    const dx = lm[4].x - lm[20].x;
+                    const dy = lm[4].y - lm[20].y;
+                    handDist = Math.sqrt(dx*dx + dy*dy);
+                    
+                    handX = (lm[9].x - 0.5) * -75; 
+                    handY = (lm[9].y - 0.5) * -55;
+                    
+                    stEl.innerText = "引力场锁定";
+                    stEl.style.color = "rgba(0,255,255,0.6)";
+                } else {
+                    handDist = 0.35; 
+                    stEl.innerText = "追踪丢失";
+                    stEl.style.color = "rgba(255,100,100,0.6)";
+                }
+            });
+
+            const cam = new Camera(document.getElementById('v'), {
+                onFrame: async () => { await hands.send({image: document.getElementById('v')}); },
+                width: 640, height: 480
+            });
+            cam.start();
+            animate();
+        };
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // 手势拉扯张力计算
+            const targetC = 1.0 + (handDist * 4.5); 
+            // 环形扩张范围放大，显得更夸张震撼
+            const targetR = 1.0 + (handDist * 7.5);
+
+            cVel += (targetC - cExplode) * tension;
+            cVel *= friction;
+            cExplode += cVel;
+
+            rVel += (targetR - rExplode) * tension;
+            rVel *= friction;
+            rExplode += rVel;
+
+            saturn.position.x += (handX - saturn.position.x) * 0.15;
+            saturn.position.y += (handY - saturn.position.y) * 0.15;
+            ring.position.x = saturn.position.x;
+            ring.position.y = saturn.position.y;
+
+            const cPos = saturn.geometry.attributes.position.array;
+            const cOrg = saturn.geometry.userData.origin;
+            for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
+                cPos[i] = cOrg[i] * cExplode;
+            }
+            
+            const rPos = ring.geometry.attributes.position.array;
+            const rOrg = ring.geometry.userData.origin;
+            for (let i = 0; i < RING_COUNT * 3; i+=3) {
+                rPos[i] = rOrg[i] * rExplode;
+                rPos[i+1] = rOrg[i+1]; 
+                rPos[i+2] = rOrg[i+2] * rExplode;
+            }
+            
+            saturn.geometry.attributes.position.needsUpdate = true;
+            ring.geometry.attributes.position.needsUpdate = true;
+            
+            // 稍稍加快自转速度，突显星环的层次感
+            saturn.rotation.y += 0.0025;
+            ring.rotation.y += 0.0025;
+
+            renderer.render(scene, camera);
+        }
+
+        window.toggleFullScreen = () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen();
+            } else if (document.exitFullscreen) {
+                document.exitFullscreen();
+            }
+        };
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
